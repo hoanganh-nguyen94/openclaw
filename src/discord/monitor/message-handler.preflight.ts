@@ -42,6 +42,7 @@ import {
   resolveDiscordUserAllowed,
   resolveGroupDmAllow,
 } from "./allow-list.js";
+import { evaluateChimeIn } from "./chime-in-eval.js";
 import {
   formatDiscordUserTag,
   resolveDiscordSystemLocation,
@@ -451,6 +452,7 @@ export async function preflightDiscordMessage(
     surface: "discord",
   });
   const hasControlCommandInMessage = hasControlCommand(baseText, params.cfg);
+  const chimeInConfig = channelConfig?.chimeIn ?? guildInfo?.chimeIn;
 
   if (!isDirectMessage) {
     const ownerAllowList = normalizeDiscordAllowList(params.allowFrom, [
@@ -512,24 +514,88 @@ export async function preflightDiscordMessage(
     commandAuthorized,
   });
   const effectiveWasMentioned = mentionGate.effectiveWasMentioned;
+
+  if (isGuildMessage) {
+    const channelUsers = channelConfig?.users ?? guildInfo?.users;
+    if (Array.isArray(channelUsers) && channelUsers.length > 0) {
+      const userOk = resolveDiscordUserAllowed({
+        allowList: channelUsers,
+        userId: sender.id,
+        userName: sender.name,
+        userTag: sender.tag,
+      });
+      if (!userOk) {
+        logVerbose(`Blocked discord guild sender ${sender.id} (not in channel users allowlist)`);
+        return null;
+      }
+    }
+  }
+
   if (isGuildMessage && shouldRequireMention) {
     if (botId && mentionGate.shouldSkip) {
-      logVerbose(`discord: drop guild message (mention required, botId=${botId})`);
-      logger.info(
-        {
+      // ChimeIn frequency gating: accumulate messages, don't drop immediately
+      if (chimeInConfig) {
+        const counterKey = message.channelId;
+        const currentCount = (params.chimeInCounters.get(counterKey) ?? 0) + 1;
+
+        recordPendingHistoryEntryIfEnabled({
+          historyMap: params.guildHistories,
+          historyKey: message.channelId,
+          limit: params.historyLimit,
+          entry: historyEntry ?? null,
+        });
+
+        if (currentCount < chimeInConfig.every) {
+          // Not yet at threshold — accumulate and drop
+          params.chimeInCounters.set(counterKey, currentCount);
+          logVerbose(
+            `discord: chimeIn accumulating (${currentCount}/${chimeInConfig.every}) for channel ${message.channelId}`,
+          );
+          return null;
+        }
+
+        params.chimeInCounters.set(counterKey, 0);
+        logVerbose(
+          `discord: chimeIn threshold reached (${chimeInConfig.every}) for channel ${message.channelId}`,
+        );
+
+        const shouldChimeIn = await evaluateChimeIn({
+          history: params.guildHistories.get(message.channelId) ?? [],
+          chimeInConfig,
+          cfg: params.cfg,
+          agentId: route.agentId,
           channelId: message.channelId,
-          reason: "no-mention",
-        },
-        "discord: skipping guild message",
-      );
-      recordPendingHistoryEntryIfEnabled({
-        historyMap: params.guildHistories,
-        historyKey: message.channelId,
-        limit: params.historyLimit,
-        entry: historyEntry ?? null,
-      });
-      return null;
+        });
+
+        if (!shouldChimeIn) {
+          logVerbose(`discord: chimeIn evaluation declined for channel ${message.channelId}`);
+          return null;
+        }
+        logVerbose(`discord: chimeIn evaluation approved for channel ${message.channelId}`);
+      } else {
+        // Original behavior: no chimeIn, just drop non-mentioned messages
+        logVerbose(`discord: drop guild message (mention required, botId=${botId})`);
+        logger.info(
+          {
+            channelId: message.channelId,
+            reason: "no-mention",
+          },
+          "discord: skipping guild message",
+        );
+        recordPendingHistoryEntryIfEnabled({
+          historyMap: params.guildHistories,
+          historyKey: message.channelId,
+          limit: params.historyLimit,
+          entry: historyEntry ?? null,
+        });
+        return null;
+      }
     }
+  }
+
+  // Reset chimeIn counter when bot is mentioned
+  if (isGuildMessage && chimeInConfig && !mentionGate.shouldSkip) {
+    params.chimeInCounters.set(message.channelId, 0);
   }
 
   if (isGuildMessage) {
