@@ -56,6 +56,9 @@ export function isPrivateOrLoopbackAddress(ip: string | undefined): boolean {
     return true;
   }
   const normalized = normalizeIPv4MappedAddress(ip.trim().toLowerCase());
+  if (!net.isIP(normalized)) {
+    return false;
+  }
   // RFC1918 IPv4 private ranges
   if (normalized.startsWith("10.")) {
     return true;
@@ -65,7 +68,7 @@ export function isPrivateOrLoopbackAddress(ip: string | undefined): boolean {
   }
   if (normalized.startsWith("172.")) {
     const second = parseInt(normalized.split(".")[1] ?? "", 10);
-    if (second >= 16 && second <= 31) {
+    if (!Number.isNaN(second) && second >= 16 && second <= 31) {
       return true;
     }
   }
@@ -73,11 +76,11 @@ export function isPrivateOrLoopbackAddress(ip: string | undefined): boolean {
   if (normalized.startsWith("fc") || normalized.startsWith("fd")) {
     return true;
   }
-  // Link-local IPv4 (169.254.0.0/16) and IPv6 (fe80::/10)
+  // Link-local IPv4 (169.254.0.0/16) and IPv6 (fe80::/10 covers fe8x-febx)
   if (normalized.startsWith("169.254.")) {
     return true;
   }
-  if (normalized.startsWith("fe80")) {
+  if (/^fe[89ab]/.test(normalized)) {
     return true;
   }
   return false;
