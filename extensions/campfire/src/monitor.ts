@@ -459,9 +459,7 @@ async function deliverCampfireReply(params: {
       const caption = first ? payload.text : undefined;
       first = false;
       try {
-        const loaded = await core.channel.media.fetchRemoteMedia(mediaUrl, {
-          maxBytes: mediaMaxMb * 1024 * 1024,
-        });
+        const loaded = await core.channel.media.fetchRemoteMedia({ url: mediaUrl });
 
         // Send caption as text first if present
         if (caption?.trim()) {
@@ -481,7 +479,7 @@ async function deliverCampfireReply(params: {
           account,
           roomPath,
           buffer: loaded.buffer,
-          filename: loaded.filename ?? "attachment",
+          filename: loaded.fileName ?? "attachment",
           contentType: loaded.contentType,
         });
         if (!result.ok) {
