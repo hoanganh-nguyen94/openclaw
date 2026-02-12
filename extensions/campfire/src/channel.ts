@@ -65,7 +65,7 @@ export const campfireDock: ChannelDock = {
     resolveRequireMention: ({ cfg, accountId, groupId }) => {
       const account = resolveCampfireAccount({ cfg, accountId });
       const groups = account.config.groups ?? {};
-      const groupConfig = groups[groupId] ?? groups["*"];
+      const groupConfig = groupId ? (groups[groupId] ?? groups["*"]) : undefined;
       return groupConfig?.requireMention ?? account.config.requireMention ?? true;
     },
   },
@@ -157,7 +157,7 @@ export const campfirePlugin: ChannelPlugin<ResolvedCampfireAccount> = {
     resolveRequireMention: ({ cfg, accountId, groupId }) => {
       const account = resolveCampfireAccount({ cfg, accountId });
       const groups = account.config.groups ?? {};
-      const groupConfig = groups[groupId] ?? groups["*"];
+      const groupConfig = groupId ? (groups[groupId] ?? groups["*"]) : undefined;
       return groupConfig?.requireMention ?? account.config.requireMention ?? true;
     },
   },
@@ -165,11 +165,11 @@ export const campfirePlugin: ChannelPlugin<ResolvedCampfireAccount> = {
     normalizeTarget: (raw) => {
       const trimmed = raw?.trim() ?? "";
       if (!trimmed) {
-        return null;
+        return undefined;
       }
       // Accept room IDs or room names
       const numeric = trimmed.replace(/^campfire:/i, "").replace(/^room:/i, "");
-      return numeric || null;
+      return numeric || undefined;
     },
     targetResolver: {
       looksLikeId: (raw, normalized) => {
@@ -248,7 +248,7 @@ export const campfirePlugin: ChannelPlugin<ResolvedCampfireAccount> = {
           : namedConfig;
       const patch = input.useEnv ? {} : input.token ? { botKey: input.token } : {};
       const webhookPath = input.webhookPath?.trim();
-      const baseUrl = input.baseUrl?.trim();
+      const baseUrl = (input as { baseUrl?: string }).baseUrl?.trim();
       const configPatch = {
         ...patch,
         ...(webhookPath ? { webhookPath } : {}),
@@ -277,8 +277,8 @@ export const campfirePlugin: ChannelPlugin<ResolvedCampfireAccount> = {
             accounts: {
               ...(next.channels?.["campfire"] as { accounts?: Record<string, unknown> })?.accounts,
               [accountId]: {
-                ...(next.channels?.["campfire"] as { accounts?: Record<string, unknown> })
-                  ?.accounts?.[accountId],
+                ...((next.channels?.["campfire"] as { accounts?: Record<string, unknown> })
+                  ?.accounts?.[accountId] as Record<string, unknown> | undefined),
                 enabled: true,
                 ...configPatch,
               },
@@ -361,9 +361,7 @@ export const campfirePlugin: ChannelPlugin<ResolvedCampfireAccount> = {
           (cfg.channels?.["campfire"] as { mediaMaxMb?: number } | undefined)?.mediaMaxMb,
         accountId,
       });
-      const loaded = await runtime.channel.media.fetchRemoteMedia(mediaUrl, {
-        maxBytes: maxBytes ?? (account.config.mediaMaxMb ?? 20) * 1024 * 1024,
-      });
+      const loaded = await runtime.channel.media.fetchRemoteMedia({ url: mediaUrl });
 
       // Send caption first if present
       if (text?.trim()) {
@@ -382,7 +380,7 @@ export const campfirePlugin: ChannelPlugin<ResolvedCampfireAccount> = {
         account,
         roomPath,
         buffer: loaded.buffer,
-        filename: loaded.filename ?? "attachment",
+        filename: loaded.fileName ?? "attachment",
         contentType: loaded.contentType,
       });
       if (!result.ok) {
@@ -411,12 +409,18 @@ export const campfirePlugin: ChannelPlugin<ResolvedCampfireAccount> = {
         if (!enabled || !configured) {
           return [];
         }
-        const issues = [];
+        const issues: Array<{
+          channel: string;
+          accountId: string;
+          kind: "config" | "runtime" | "intent" | "permissions" | "auth";
+          message: string;
+          fix: string;
+        }> = [];
         if (!entry.baseUrl) {
           issues.push({
             channel: "campfire",
             accountId,
-            kind: "config",
+            kind: "config" as const,
             message: "Campfire baseUrl is missing (set channels.campfire.baseUrl).",
             fix: "Set channels.campfire.baseUrl to your Campfire instance URL.",
           });
