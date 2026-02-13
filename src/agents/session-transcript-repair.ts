@@ -29,14 +29,16 @@ function extractToolCallsFromAssistant(
       continue;
     }
     const rec = block as { type?: unknown; id?: unknown; name?: unknown };
-    if (typeof rec.id !== "string" || !rec.id) {
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    if (!id) {
       continue;
     }
 
     if (rec.type === "toolCall" || rec.type === "toolUse" || rec.type === "functionCall") {
+      const name = typeof rec.name === "string" ? rec.name.trim() : "";
       toolCalls.push({
-        id: rec.id,
-        name: typeof rec.name === "string" ? rec.name : undefined,
+        id: id,
+        name: name || "unknown",
       });
     }
   }
@@ -77,7 +79,7 @@ function makeMissingToolResult(params: {
   return {
     role: "toolResult",
     toolCallId: params.toolCallId,
-    toolName: params.toolName ?? "unknown",
+    toolName: (params.toolName && params.toolName.trim()) || "unknown",
     content: [
       {
         type: "text",
@@ -114,26 +116,51 @@ export function repairToolCallInputs(messages: AgentMessage[]): ToolCallInputRep
       continue;
     }
 
-    const nextContent = [];
-    let droppedInMessage = 0;
+    const nextContent: unknown[] = [];
+    let messageChanged = false;
 
     for (const block of msg.content) {
-      if (isToolCallBlock(block) && !hasToolCallInput(block)) {
-        droppedToolCalls += 1;
-        droppedInMessage += 1;
-        changed = true;
-        continue;
+      if (isToolCallBlock(block)) {
+        const b = block as ToolCallBlock;
+        const id = typeof b.id === "string" ? b.id.trim() : "";
+        const name = typeof b.name === "string" ? b.name.trim() : "";
+
+        // Only drop if it has NO ID (unidentifiable) or NO input/arguments (invalid/empty call).
+        // This minimizes the "orphan results" issue highlighted in PR review.
+        if (!id || !hasToolCallInput(b)) {
+          droppedToolCalls += 1;
+          messageChanged = true;
+          continue;
+        }
+
+        // If it has a valid ID and input, but missing name, fix it instead of dropping.
+        // This fixes Gemini 400 errors without orphaning potential existing tool results.
+        if (!name) {
+          nextContent.push({ ...b, id, name: "unknown" });
+          messageChanged = true;
+          continue;
+        }
+
+        // Ensure ID is trimmed
+        if (id !== b.id) {
+          nextContent.push({ ...b, id });
+          messageChanged = true;
+          continue;
+        }
       }
       nextContent.push(block);
     }
 
-    if (droppedInMessage > 0) {
+    if (messageChanged) {
+      changed = true;
       if (nextContent.length === 0) {
         droppedAssistantMessages += 1;
-        changed = true;
         continue;
       }
-      out.push({ ...msg, content: nextContent });
+      out.push({
+        ...msg,
+        content: nextContent as unknown as Extract<AgentMessage, { role: "assistant" }>["content"],
+      });
       continue;
     }
 
@@ -187,6 +214,10 @@ export function repairToolUseResultPairing(messages: AgentMessage[]): ToolUseRep
     }
     if (id) {
       seenToolResultIds.add(id);
+    }
+    if (!msg.toolName || !msg.toolName.trim()) {
+      msg = { ...msg, toolName: "unknown" };
+      changed = true;
     }
     out.push(msg);
   };
