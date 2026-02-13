@@ -213,6 +213,10 @@ export function installSessionToolResultGuard(
   sessionManager: SessionManager,
   opts?: {
     /**
+     * Optional transform applied to any message before persistence.
+     */
+    transformMessageForPersistence?: (message: AgentMessage) => AgentMessage;
+    /**
      * Optional, synchronous transform applied to toolResult messages *before* they are
      * persisted to the session transcript.
      */
@@ -232,6 +236,10 @@ export function installSessionToolResultGuard(
 } {
   const originalAppend = sessionManager.appendMessage.bind(sessionManager);
   const pending = new Map<string, string | undefined>();
+  const persistMessage = (message: AgentMessage) => {
+    const transformer = opts?.transformMessageForPersistence;
+    return transformer ? transformer(message) : message;
+  };
 
   // Resolve redact options lazily per persistence call so that runtime config
   // changes (e.g., config reload, test mutations) are picked up immediately.
@@ -331,7 +339,7 @@ export function installSessionToolResultGuard(
       for (const [id, name] of pending.entries()) {
         const synthetic = makeMissingToolResult({ toolCallId: id, toolName: name });
         originalAppend(
-          persistToolResult(synthetic, {
+          persistToolResult(persistMessage(synthetic), {
             toolCallId: id,
             toolName: name,
             isSynthetic: true,
@@ -367,7 +375,8 @@ export function installSessionToolResultGuard(
       // from consuming the entire context window on subsequent LLM calls.
       // Secret redaction is handled separately in the _persist layer so that
       // the in-memory context (used by the LLM) remains unredacted.
-      const capped = capToolResultSize(nextMessage);
+      // persistMessage applies any caller-provided transform (e.g. provenance tagging).
+      const capped = capToolResultSize(persistMessage(nextMessage));
       return originalAppend(
         persistToolResult(capped, {
           toolCallId: id ?? undefined,
@@ -393,7 +402,7 @@ export function installSessionToolResultGuard(
       }
     }
 
-    const result = originalAppend(nextMessage as never);
+    const result = originalAppend(persistMessage(nextMessage) as never);
 
     const sessionFile = (
       sessionManager as { getSessionFile?: () => string | null }
