@@ -244,6 +244,16 @@ export function resolveModel(
   const resolvedAgentDir = agentDir ?? resolveOpenClawAgentDir();
   const authStorage = discoverAuthStorage(resolvedAgentDir);
   const modelRegistry = discoverModels(authStorage, resolvedAgentDir);
+
+  // Guard against undefined/null modelId to prevent .trim() crashes in downstream functions
+  if (!modelId || typeof modelId !== "string") {
+    return {
+      error: `Invalid modelId: ${String(modelId)}`,
+      authStorage,
+      modelRegistry,
+    };
+  }
+
   const model = modelRegistry.find(provider, modelId) as Model<Api> | null;
   if (!model) {
     const providers = cfg?.models?.providers ?? {};

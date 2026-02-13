@@ -249,6 +249,9 @@ export function buildSystemPrompt(params: {
 }
 
 export function normalizeCliModel(modelId: string, backend: CliBackendConfig): string {
+  if (!modelId || typeof modelId !== "string") {
+    return "";
+  }
   const trimmed = modelId.trim();
   if (!trimmed) {
     return trimmed;
