@@ -78,6 +78,12 @@ function resolvePathWithinSessionsDir(sessionsDir: string, candidate: string): s
   }
   const resolvedBase = path.resolve(sessionsDir);
   const resolvedCandidate = path.resolve(resolvedBase, trimmed);
+
+  // Security check: ensure the resolved path is within the sessions directory.
+  // Use path.relative for both relative and absolute paths to handle
+  // platform differences (e.g., Windows case-insensitive paths).
+  // If the resolved path is within sessions dir, path.relative will return
+  // a path that doesn't start with ".." and isn't absolute.
   const relative = path.relative(resolvedBase, resolvedCandidate);
   if (relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new Error("Session file path must be within sessions directory");
